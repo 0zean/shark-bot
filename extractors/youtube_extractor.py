@@ -4,14 +4,15 @@ import os
 import tempfile
 import uuid
 from typing import Any
+from urllib.parse import urlparse
 
 import yt_dlp
 from yt_dlp.utils import match_filter_func
 
-from extractors.errors import TrackRejectedError
+from extractors.errors import TrackRejectedError, too_long_message
+from extractors.ydl_options import build_ydl_options
 from schemas.track import Track, TrackSource
 from utils.config import BotConfig
-from utils.helper import clean_youtube_url, convert_time
 
 logger = logging.getLogger(__name__)
 
@@ -29,14 +30,27 @@ def reset_download_dir() -> None:
                 logger.warning("Failed to remove leftover download: %s", entry.path)
 
 
+_YOUTUBE_HOSTS = frozenset({"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"})
+
+
+def _ydl_query(search: str) -> str:
+    """Turn user input into what yt-dlp should fetch.
+
+    A YouTube link is fetched as given. Everything else, including links to other
+    sites, becomes a YouTube search, so the bot never fetches an arbitrary URL.
+    """
+    url = urlparse(search.strip())
+    if url.scheme in ("http", "https") and (url.hostname or "").lower() in _YOUTUBE_HOSTS:
+        return search.strip()
+    return f"ytsearch1:{search}"
+
+
 def _rejection_message(info: dict[str, Any], max_seconds: int) -> str:
     """Explain to the user why a found video was not downloaded."""
     title = info.get("title") or "That video"
     if info.get("is_live"):
         return f"**{title}** is a live stream, which I can't play."
-    duration = info.get("duration")
-    length = convert_time(int(duration)) if duration is not None else "unknown length"
-    return f"**{title}** is too long (`{length}`). The limit is `{convert_time(max_seconds)}`."
+    return too_long_message(title, info.get("duration"), max_seconds)
 
 
 class YouTubeExtractor:
@@ -62,7 +76,7 @@ class YouTubeExtractor:
 
         def _extract() -> Track | None:
             os.makedirs(DOWNLOAD_DIR, exist_ok=True)
-            opts: dict[str, Any] = config.YDL_OPTIONS.model_dump()
+            opts = build_ydl_options(config)
             # A unique name per request: the same video queued twice (or in two guilds)
             # must not share a file, because each track deletes its own when done.
             opts["outtmpl"] = os.path.join(DOWNLOAD_DIR, f"%(id)s-{uuid.uuid4().hex}.%(ext)s")
@@ -81,13 +95,16 @@ class YouTubeExtractor:
             opts["max_filesize"] = max_bytes
 
             with yt_dlp.YoutubeDL(opts) as ydl:
-                cleaned_search = clean_youtube_url(url=search)
-                info = ydl.extract_info(f"ytsearch:{cleaned_search}", download=True)
+                info = ydl.extract_info(_ydl_query(search), download=True)
                 if rejected:
                     raise TrackRejectedError(_rejection_message(rejected[0], max_seconds))
-                if not info or not info.get("entries"):
+                if not info:
                     return None
-                entry = info["entries"][0]
+                # A search or playlist link wraps its videos in "entries"; a video link is the video itself.
+                entries = info.get("entries")
+                entry = info if entries is None else next(iter(entries), None)
+                if not entry:
+                    return None
                 title = str(entry["title"])
 
                 filepath = ydl.prepare_filename(entry)

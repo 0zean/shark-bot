@@ -2,7 +2,8 @@ import asyncio
 import json
 import logging
 import os
-from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+from pathlib import Path
+from urllib.parse import urlparse
 
 import discord
 from discord.channel import VocalGuildChannel
@@ -10,6 +11,9 @@ from discord.channel import VocalGuildChannel
 from schemas.audio_model import AudioConfig
 
 logger = logging.getLogger(__name__)
+
+# Data and config files are found from here, not from the working directory.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 _PROBE_TIMEOUT_SECONDS = 10
 
@@ -20,10 +24,7 @@ def load_config() -> AudioConfig:
     Returns:
         AudioConfig: A validated :class:`schemas.audio_model.AudioConfig` instance.
     """
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    config_path = os.path.join(script_dir, "configs.json")
-
-    with open(config_path, encoding="utf-8") as f:
+    with open(PROJECT_ROOT / "utils" / "configs.json", encoding="utf-8") as f:
         config = json.load(f)
 
     return AudioConfig(
@@ -121,19 +122,3 @@ def get_user_voice_channel(interaction: discord.Interaction) -> VocalGuildChanne
     if isinstance(interaction.user, discord.Member) and interaction.user.voice and interaction.user.voice.channel:
         return interaction.user.voice.channel
     return None
-
-
-def clean_youtube_url(url: str) -> str:
-    """Strip the ``list`` (playlist) query parameter from a YouTube URL.
-
-    Args:
-        url (str): A YouTube video URL, potentially containing playlist parameters.
-
-    Returns:
-        str: The cleaned URL with the ``list`` query parameter removed.
-    """
-    parsed = urlparse(url)
-    query_params = parse_qs(parsed.query)
-    query_params.pop("list", None)
-    new_query = urlencode(query_params, doseq=True)
-    return urlunparse(parsed._replace(query=new_query))
