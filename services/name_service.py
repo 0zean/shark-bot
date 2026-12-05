@@ -24,7 +24,7 @@ class NameService:
     def generate_random_nickname(self) -> str:
         """Generate a random nickname that Discord will accept.
 
-        About 1% of name/town pairs are too long, so draw again when that happens.
+        If name/town pair is too long, draw again.
 
         Returns:
             str: A random nickname of at most ``MAX_NICKNAME_LENGTH`` characters.
