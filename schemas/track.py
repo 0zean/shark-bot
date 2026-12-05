@@ -17,3 +17,5 @@ class Track(BaseModel):
     thumbnail_url: str | None
     duration: int | None
     source: TrackSource
+    # Discord user who queued the track; set when it is queued, not by extractors.
+    requester_id: int | None = None
