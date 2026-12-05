@@ -1,6 +1,6 @@
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from extractors.errors import TrackRejectedError
@@ -22,7 +22,7 @@ class GuildSession:
 
     queue: list[Track] = field(default_factory=list)
     # Last time something happened: a command, a user joining, or audio playing.
-    last_activity: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    last_activity: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 class MusicService:
@@ -130,7 +130,7 @@ class MusicService:
         """
         session = self._sessions.get(guild_id)
         if session is not None:
-            session.last_activity = datetime.now(timezone.utc)
+            session.last_activity = datetime.now(UTC)
 
     def get_inactive_guilds(self) -> list[int]:
         """Return guild IDs whose session has had no activity for the inactivity threshold.
@@ -141,7 +141,7 @@ class MusicService:
         Returns:
             list[int]: A list of guild IDs that should be disconnected.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         return [
             guild_id
             for guild_id, session in self._sessions.items()
