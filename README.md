@@ -11,7 +11,7 @@ A well‑architected Discord music bot built with [discord.py](https://discordpy
 - **Slash-Command Interface:** Uses Discord's integrated Slash Commands for intuitive interactions and a cleaner server experience.
 - **Rich Embeds:** Dynamic "Now Playing" and queued track updates, featuring video thumbnails and personalized accent colors based on the invoking user's color.
 - **Smart Resource Management:**
-  - Automatically disconnects from voice channels after configurable periods of inactivity, with a dynamic grace period based on queued track lengths.
+  - Automatically disconnects from voice channels after a configurable period with nothing playing.
   - Automatically leaves when left alone in a voice channel to conserve resources.
 
 ## ⌨️ Commands

@@ -21,10 +21,8 @@ class GuildSession:
     """
 
     queue: list[Track] = field(default_factory=list)
+    # Last time something happened: a command, a user joining, or audio playing.
     last_activity: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
-    # Accumulated duration (seconds) of queued tracks, used to extend the
-    # inactivity grace period.
-    song_length: int = 0
 
 
 class MusicService:
@@ -134,19 +132,11 @@ class MusicService:
         if session is not None:
             session.last_activity = datetime.now(timezone.utc)
 
-    def add_song_length(self, guild_id: int, duration: int) -> None:
-        """Accumulate a track's duration into the guild's inactivity grace period.
-
-        Args:
-            guild_id (int): The Discord guild ID.
-            duration (int): Track duration in seconds.
-        """
-        session = self._sessions.get(guild_id)
-        if session is not None:
-            session.song_length += duration
-
     def get_inactive_guilds(self) -> list[int]:
-        """Return guild IDs whose session has exceeded the inactivity threshold.
+        """Return guild IDs whose session has had no activity for the inactivity threshold.
+
+        Playback counts as activity only because the caller records it (see
+        ``MusicBot.check_inactivity``); this method knows nothing about audio.
 
         Returns:
             list[int]: A list of guild IDs that should be disconnected.
@@ -155,7 +145,7 @@ class MusicService:
         return [
             guild_id
             for guild_id, session in self._sessions.items()
-            if (now - session.last_activity).total_seconds() > self.config.INACTIVITY_TIMER + session.song_length
+            if (now - session.last_activity).total_seconds() > self.config.INACTIVITY_TIMER
         ]
 
     # ------------------------------------------------------------------

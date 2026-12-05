@@ -97,7 +97,16 @@ class MusicBot(commands.Cog):
 
     @tasks.loop(seconds=60)
     async def check_inactivity(self) -> None:
-        """Disconnect from guilds that have been inactive for the configured period."""
+        """Disconnect from guilds that have been inactive for the configured period.
+
+        Playing audio is activity. It is recorded on every tick, so a guild is only
+        reported inactive once nothing has played for the whole period, however
+        long or short the tracks were and whether or not their length is known.
+        """
+        for voice_client in self.client.voice_clients:
+            if isinstance(voice_client, discord.VoiceClient) and voice_client.is_playing():
+                self.music_service.update_activity(voice_client.guild.id)
+
         inactive_guilds = self.music_service.get_inactive_guilds()
         for guild_id in inactive_guilds:
             guild = self.client.get_guild(guild_id)
@@ -187,10 +196,6 @@ class MusicBot(commands.Cog):
         # Play immediately if nothing is currently playing
         if isinstance(voice_client, discord.VoiceClient) and not voice_client.is_playing():
             await self.play_next(interaction, send_message=False)
-
-        # Extend the inactivity grace period by this song's duration
-        if isinstance(interaction.guild_id, int) and track.duration is not None:
-            self.music_service.add_song_length(interaction.guild_id, track.duration)
 
     async def play_next(
         self,
