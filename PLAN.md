@@ -11,7 +11,7 @@ Each unit below is independent unless a dependency is stated, and is sized to be
 | 1 | Pin `davey` below 0.2 (silent audio) — **done, audio confirmed 2026-12-05** | P0 | one line + lock |
 | 2 | Give production its own environment | P0 | ops, outside repo |
 | 3 | Duration probing via `ffprobe` — **done** (deploy code before `uv sync`, see unit) | P1 | small |
-| 4 | Track owns its file; temp-file lifecycle | P1 | medium |
+| 4 | Track owns its file; temp-file lifecycle — **done** (not deployed to `/opt`) | P1 | medium |
 | 5 | One per-guild session and one teardown path | P1 | medium |
 | 6 | Idle-disconnect rule | P1 | small, after 5 |
 | 7 | `/play` flow and playback errors | P1 | medium, after 5 |

@@ -31,6 +31,8 @@ def load_config() -> AudioConfig:
         stream_ffmpeg_options=config["ffmpeg"]["stream"],
         yt_dlp_options=config["ydl"],
         audio_types=tuple(config["audio_types"]),
+        max_track_seconds=config["limits"]["max_track_seconds"],
+        max_download_bytes=config["limits"]["max_download_bytes"],
     )
 
 

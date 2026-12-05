@@ -2,7 +2,7 @@ import asyncio
 
 import yt_dlp
 
-from schemas.track import Track
+from schemas.track import Track, TrackSource
 from utils.config import BotConfig
 
 
@@ -33,5 +33,6 @@ class SoundCloudExtractor:
                 title=info["title"],
                 thumbnail_url=info.get("thumbnail"),
                 duration=info.get("duration"),
+                source=TrackSource.STREAM,
             )
         return None

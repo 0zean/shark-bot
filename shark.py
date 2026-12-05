@@ -11,6 +11,7 @@ load_dotenv()
 
 from cogs.music_cog import MusicBot  # noqa: E402
 from cogs.name_cog import NameChanger  # noqa: E402
+from extractors.youtube_extractor import reset_download_dir  # noqa: E402
 from services.music_service import MusicService  # noqa: E402
 from services.name_service import NameService  # noqa: E402
 from utils.config import BotConfig  # noqa: E402
@@ -42,6 +43,7 @@ class BotClient(commands.Bot):
 
     async def setup_hook(self) -> None:
         """Called by discord.py before the bot connects. Registers cogs."""
+        reset_download_dir()
         music_service = MusicService(config)
         name_service = NameService()
 

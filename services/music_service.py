@@ -1,9 +1,10 @@
 import logging
-import os
 from datetime import datetime, timezone
+from pathlib import Path
 
+from extractors.errors import TrackRejectedError
 from extractors.extractor_factory import get_extractor
-from schemas.track import Track
+from schemas.track import Track, TrackSource
 from utils.config import BotConfig
 from utils.helper import get_audio_duration
 
@@ -52,13 +53,29 @@ class MusicService:
         self.get_queue(guild_id).append(track)
 
     def clear_queue(self, guild_id: int) -> None:
-        """Clear all queued tracks for a guild.
+        """Clear all queued tracks for a guild and delete their downloaded files.
 
         Args:
             guild_id (int): The Discord guild ID.
         """
-        if guild_id in self.queue:
-            self.queue[guild_id].clear()
+        for track in self.queue.pop(guild_id, []):
+            self.discard_track(track)
+
+    def discard_track(self, track: Track) -> None:
+        """Release whatever a track holds once it will not be played (again).
+
+        Only downloaded tracks own a file; attachments and streams hold nothing.
+        Safe to call more than once and from the audio player thread.
+
+        Args:
+            track (Track): The track that finished, failed, or was dropped from a queue.
+        """
+        if track.source is not TrackSource.DOWNLOAD:
+            return
+        try:
+            Path(track.url).unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Failed to remove downloaded file: %s", track.url)
 
     # ------------------------------------------------------------------
     # Activity tracking
@@ -151,7 +168,14 @@ class MusicService:
         """
         if file_url and file_name:
             duration = await get_audio_duration(file_url)
-            return Track(url=file_url, title=file_name, thumbnail_url=None, duration=duration), None
+            upload = Track(
+                url=file_url,
+                title=file_name,
+                thumbnail_url=None,
+                duration=duration,
+                source=TrackSource.ATTACHMENT,
+            )
+            return upload, None
 
         if not search:
             return None, "You need to provide a search query or a file!"
@@ -159,20 +183,24 @@ class MusicService:
         try:
             extractor = get_extractor(search=search)
             track = await extractor.extract(search=search, config=self.config)
+            if track is None:
+                return None, f"Nothing found for: `{search}`"
             return track, None
+        except TrackRejectedError as e:
+            return None, str(e)
         except Exception:
             logger.exception("Error extracting track info", extra={"search": search})
             return None, f"An error occurred while searching for: `{search}`"
 
     def get_ffmpeg_options(self, track: Track) -> dict[str, str]:
-        """Return the appropriate FFmpeg options dict for a given track URL.
+        """Return the appropriate FFmpeg options dict for a given track.
 
         Args:
-            track (Track): The track whose URL determines streaming vs local options.
+            track (Track): The track whose source determines streaming vs local options.
 
         Returns:
             dict[str,str]: A FFmpeg options dictionary suitable for :class:`discord.FFmpegOpusAudio`.
         """
-        if "cdn.discordapp.com" in track.url or os.path.isfile(track.url):
-            return self.config.LOCAL_FFMPEG_OPTIONS
-        return self.config.STREAM_FFMPEG_OPTIONS
+        if track.source is TrackSource.STREAM:
+            return self.config.STREAM_FFMPEG_OPTIONS
+        return self.config.LOCAL_FFMPEG_OPTIONS

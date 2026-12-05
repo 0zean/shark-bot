@@ -8,6 +8,8 @@ class BotConfig:
         self.STREAM_FFMPEG_OPTIONS = config_data.stream_ffmpeg_options
         self.YDL_OPTIONS = config_data.yt_dlp_options
         self.AUDIO_TYPES = config_data.audio_types
+        self.MAX_TRACK_SECONDS = config_data.max_track_seconds
+        self.MAX_DOWNLOAD_BYTES = config_data.max_download_bytes
 
         self.DELETE_TIMER = 3
         self.INACTIVITY_TIMER = 600

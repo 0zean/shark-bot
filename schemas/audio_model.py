@@ -12,3 +12,5 @@ class AudioConfig(BaseModel):
     stream_ffmpeg_options: dict[str, str]
     yt_dlp_options: YtDLP
     audio_types: tuple[str, ...]
+    max_track_seconds: int = Field(gt=0, description="Longest track that may be downloaded")
+    max_download_bytes: int = Field(gt=0, description="Largest file yt-dlp may download")

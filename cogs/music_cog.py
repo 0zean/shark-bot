@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import os
 
 import discord
 from discord import app_commands
@@ -203,6 +202,7 @@ class MusicBot(commands.Cog):
         self.music_service.update_activity(interaction.guild_id)
 
         ffmpeg_opts = self.music_service.get_ffmpeg_options(track)
+        started = False
 
         try:
             source = discord.FFmpegOpusAudio(track.url, **ffmpeg_opts)
@@ -213,12 +213,7 @@ class MusicBot(commands.Cog):
                         "Error in playback",
                         exc_info=error if isinstance(error, Exception) else Exception(error),
                     )
-                # Clean up downloaded temp files
-                if os.path.isfile(track.url):
-                    try:
-                        os.remove(track.url)
-                    except OSError:
-                        logger.warning("Failed to remove temp file: %s", track.url)
+                self.music_service.discard_track(track)
                 asyncio.run_coroutine_threadsafe(
                     self.play_next(interaction, send_message=True),
                     self.client.loop,
@@ -226,6 +221,7 @@ class MusicBot(commands.Cog):
 
             if isinstance(voice_client, discord.VoiceClient):
                 voice_client.play(source, after=after_playing)
+                started = True
 
             if (
                 send_message
@@ -237,6 +233,9 @@ class MusicBot(commands.Cog):
 
         except Exception as e:
             logger.exception("Error playing %s", track.title)
+            if not started:
+                # Playback never began, so the after callback will not release the track.
+                self.music_service.discard_track(track)
             if interaction.channel and not isinstance(interaction.channel, (ForumChannel, CategoryChannel)):
                 await interaction.channel.send(f"Error playing {track.title}: {e}")
 

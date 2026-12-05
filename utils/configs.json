@@ -21,6 +21,10 @@
             }
         }
     },
+    "limits": {
+        "max_track_seconds": 1200,
+        "max_download_bytes": 300000000
+    },
     "audio_types": [
         ".mp3",
         ".mp4",
