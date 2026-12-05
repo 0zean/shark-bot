@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -11,37 +12,72 @@ from utils.helper import get_audio_duration
 logger = logging.getLogger(__name__)
 
 
+@dataclass
+class GuildSession:
+    """Everything the bot remembers about one guild while it is in a voice channel.
+
+    A session exists from the moment the bot joins voice until it leaves. Closing
+    the session is the whole of state cleanup, so nothing can outlive a disconnect.
+    """
+
+    queue: list[Track] = field(default_factory=list)
+    last_activity: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    # Accumulated duration (seconds) of queued tracks, used to extend the
+    # inactivity grace period.
+    song_length: int = 0
+
+
 class MusicService:
     """Business logic layer for music playback.
 
-    Manages per-guild queues, activity timestamps, and track extraction.
+    Manages per-guild sessions (queue and activity) and track extraction.
     Does not depend on Discord primitives.
     """
 
     def __init__(self, config: BotConfig) -> None:
         self.config = config
-        self.queue: dict[int, list[Track]] = {}
-        self.last_activity: dict[int, datetime] = {}
-        # Per-guild accumulated song duration (seconds) used to extend the
-        # inactivity grace period while tracks are queued.
-        self._song_length: dict[int, int] = {}
+        self._sessions: dict[int, GuildSession] = {}
 
     # ------------------------------------------------------------------
-    # Queue management
+    # Session lifecycle
     # ------------------------------------------------------------------
 
-    def get_queue(self, guild_id: int) -> list[Track]:
-        """Return (and lazily initialise) the track queue for a guild.
+    def open_session(self, guild_id: int) -> GuildSession:
+        """Return the guild's session, creating it if the bot has just joined voice.
 
         Args:
             guild_id (int): The Discord guild ID.
 
         Returns:
-            list[Track]: The mutable track queue for the guild.
+            GuildSession: The live session for the guild.
         """
-        if guild_id not in self.queue:
-            self.queue[guild_id] = []
-        return self.queue[guild_id]
+        return self._sessions.setdefault(guild_id, GuildSession())
+
+    def get_session(self, guild_id: int) -> GuildSession | None:
+        """Return the guild's session, or ``None`` if the bot is not in voice there.
+
+        Args:
+            guild_id (int): The Discord guild ID.
+        """
+        return self._sessions.get(guild_id)
+
+    def close_session(self, guild_id: int) -> None:
+        """Forget everything about a guild and delete its queued downloads.
+
+        Safe to call when no session exists.
+
+        Args:
+            guild_id (int): The Discord guild ID.
+        """
+        session = self._sessions.pop(guild_id, None)
+        if session is None:
+            return
+        for track in session.queue:
+            self.discard_track(track)
+
+    # ------------------------------------------------------------------
+    # Queue management
+    # ------------------------------------------------------------------
 
     def add_to_queue(self, guild_id: int, track: Track) -> None:
         """Append a track to the guild's queue.
@@ -50,16 +86,21 @@ class MusicService:
             guild_id (int): The Discord guild ID.
             track (Track): The track to add.
         """
-        self.get_queue(guild_id).append(track)
+        self.open_session(guild_id).queue.append(track)
 
-    def clear_queue(self, guild_id: int) -> None:
-        """Clear all queued tracks for a guild and delete their downloaded files.
+    def next_track(self, guild_id: int) -> Track | None:
+        """Remove and return the next queued track.
 
         Args:
             guild_id (int): The Discord guild ID.
+
+        Returns:
+            Track|None: The next track, or ``None`` if the queue is empty or there is no session.
         """
-        for track in self.queue.pop(guild_id, []):
-            self.discard_track(track)
+        session = self._sessions.get(guild_id)
+        if session is None or not session.queue:
+            return None
+        return session.queue.pop(0)
 
     def discard_track(self, track: Track) -> None:
         """Release whatever a track holds once it will not be played (again).
@@ -82,37 +123,16 @@ class MusicService:
     # ------------------------------------------------------------------
 
     def update_activity(self, guild_id: int) -> None:
-        """Record the current UTC time as the latest activity for a guild.
+        """Record the current UTC time as the latest activity for a guild's session.
+
+        Does nothing when the bot has no session in the guild.
 
         Args:
             guild_id (int): The Discord guild ID.
         """
-        self.last_activity[guild_id] = datetime.now(timezone.utc)
-
-    def clear_activity(self, guild_id: int) -> None:
-        """Remove the activity timestamp for a guild.
-
-        Args:
-            guild_id (int): The Discord guild ID.
-        """
-        self.last_activity.pop(guild_id, None)
-
-    def get_inactive_guilds(self) -> list[int]:
-        """Return guild IDs whose last activity exceeds the inactivity threshold.
-
-        Returns:
-            list[int]: A list of guild IDs that should be disconnected.
-        """
-        now = datetime.now(timezone.utc)
-        return [
-            guild_id
-            for guild_id, last_active in self.last_activity.items()
-            if (now - last_active).total_seconds() > self.config.INACTIVITY_TIMER + self._song_length.get(guild_id, 0)
-        ]
-
-    # ------------------------------------------------------------------
-    # Song-length tracking (per-guild inactivity grace period)
-    # ------------------------------------------------------------------
+        session = self._sessions.get(guild_id)
+        if session is not None:
+            session.last_activity = datetime.now(timezone.utc)
 
     def add_song_length(self, guild_id: int, duration: int) -> None:
         """Accumulate a track's duration into the guild's inactivity grace period.
@@ -121,15 +141,22 @@ class MusicService:
             guild_id (int): The Discord guild ID.
             duration (int): Track duration in seconds.
         """
-        self._song_length[guild_id] = self._song_length.get(guild_id, 0) + duration
+        session = self._sessions.get(guild_id)
+        if session is not None:
+            session.song_length += duration
 
-    def clear_song_length(self, guild_id: int) -> None:
-        """Reset the accumulated song length for a guild (e.g. after disconnect).
+    def get_inactive_guilds(self) -> list[int]:
+        """Return guild IDs whose session has exceeded the inactivity threshold.
 
-        Args:
-            guild_id (int): The Discord guild ID.
+        Returns:
+            list[int]: A list of guild IDs that should be disconnected.
         """
-        self._song_length.pop(guild_id, None)
+        now = datetime.now(timezone.utc)
+        return [
+            guild_id
+            for guild_id, session in self._sessions.items()
+            if (now - session.last_activity).total_seconds() > self.config.INACTIVITY_TIMER + session.song_length
+        ]
 
     # ------------------------------------------------------------------
     # File validation & track extraction

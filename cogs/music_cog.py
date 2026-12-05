@@ -72,6 +72,21 @@ class MusicBot(commands.Cog):
             embed.set_thumbnail(url=track.thumbnail_url)
         return embed
 
+    async def _teardown(self, guild: discord.Guild) -> None:
+        """Leave voice in a guild and forget everything about it.
+
+        The only way the bot disconnects. State is dropped *before* disconnecting:
+        stopping the player fires its ``after`` callback, and that must find no
+        session rather than start the next queued track on a dying connection.
+
+        Args:
+            guild (discord.Guild): The guild to leave.
+        """
+        self.music_service.close_session(guild.id)
+        self.last_channel.pop(guild.id, None)
+        if guild.voice_client:
+            await guild.voice_client.disconnect(force=True)
+
     async def cog_unload(self) -> None:
         """Cancel background tasks on cog unload."""
         self.check_inactivity.cancel()
@@ -86,12 +101,12 @@ class MusicBot(commands.Cog):
         inactive_guilds = self.music_service.get_inactive_guilds()
         for guild_id in inactive_guilds:
             guild = self.client.get_guild(guild_id)
-            if guild and guild.voice_client:
-                await guild.voice_client.disconnect(force=True)
-                self.music_service.clear_queue(guild_id)
-                self.music_service.clear_activity(guild_id)
-                self.music_service.clear_song_length(guild_id)
-                logger.info("Disconnected from %s due to inactivity", guild.name, extra={"guild_id": guild_id})
+            if guild is None:
+                # The bot is no longer in this guild; there is nothing to disconnect.
+                self.music_service.close_session(guild_id)
+                continue
+            await self._teardown(guild)
+            logger.info("Disconnected from %s due to inactivity", guild.name, extra={"guild_id": guild_id})
 
     @check_inactivity.before_loop
     async def before_check_inactivity(self) -> None:
@@ -124,9 +139,8 @@ class MusicBot(commands.Cog):
                 await interaction.followup.send(error_msg or "Invalid file.")
                 return
 
-        if interaction.guild_id:
-            self.music_service.update_activity(interaction.guild_id)
-            self.last_channel[interaction.guild_id] = interaction.channel
+        guild = interaction.guild
+        assert guild is not None  # checked by _validate_interaction_context
 
         voice_channel = interaction.user.voice.channel  # type: ignore[union-attr]
         try:
@@ -138,6 +152,11 @@ class MusicBot(commands.Cog):
             await interaction.followup.send("Error connecting to voice channel. Please try again.")
             return
 
+        # The session starts when the bot is in voice, so an idle bot is always tracked.
+        session = self.music_service.open_session(guild.id)
+        self.music_service.update_activity(guild.id)
+        self.last_channel[guild.id] = interaction.channel
+
         track, error_msg = await self.music_service.extract_track_info(
             search=search,
             file_url=file.url if file else None,
@@ -146,6 +165,12 @@ class MusicBot(commands.Cog):
 
         if not track:
             await interaction.followup.send(error_msg or "Unknown error extracting track")
+            return
+
+        if self.music_service.get_session(guild.id) is not session:
+            # Extraction can take a while; the bot may have left (idle, alone, kicked) meanwhile.
+            self.music_service.discard_track(track)
+            await interaction.followup.send("I left the voice channel before that was ready. Please try again.")
             return
 
         if isinstance(voice_client, discord.VoiceClient) and not voice_client.is_playing():
@@ -186,20 +211,23 @@ class MusicBot(commands.Cog):
         if not interaction.guild or not isinstance(interaction.guild_id, int):
             return
 
+        # No session or no live connection means the bot has left or is leaving
+        # (see _teardown); there is nothing to play and nothing to announce.
+        voice_client = interaction.guild.voice_client
+        if (
+            self.music_service.get_session(interaction.guild_id) is None
+            or not isinstance(voice_client, discord.VoiceClient)
+            or not voice_client.is_connected()
+        ):
+            return
+
         self.music_service.update_activity(interaction.guild_id)
 
-        guild_queue = self.music_service.get_queue(interaction.guild_id)
-        if not guild_queue:
+        track = self.music_service.next_track(interaction.guild_id)
+        if track is None:
             if interaction.channel and not isinstance(interaction.channel, (ForumChannel, CategoryChannel)):
                 await interaction.channel.send("Queue is empty! 🕳️")
             return
-
-        voice_client = interaction.guild.voice_client
-        if not voice_client:
-            return
-
-        track = guild_queue.pop(0)
-        self.music_service.update_activity(interaction.guild_id)
 
         ffmpeg_opts = self.music_service.get_ffmpeg_options(track)
         started = False
@@ -219,9 +247,8 @@ class MusicBot(commands.Cog):
                     self.client.loop,
                 )
 
-            if isinstance(voice_client, discord.VoiceClient):
-                voice_client.play(source, after=after_playing)
-                started = True
+            voice_client.play(source, after=after_playing)
+            started = True
 
             if (
                 send_message
@@ -257,9 +284,10 @@ class MusicBot(commands.Cog):
             return
 
         self.music_service.update_activity(interaction.guild_id)
-        self.last_channel[interaction.guild_id] = interaction.channel
 
         voice_client = interaction.guild.voice_client
+        if voice_client:
+            self.last_channel[interaction.guild_id] = interaction.channel
         if isinstance(voice_client, discord.VoiceClient) and voice_client.is_playing():
             voice_client.stop()
             await interaction.response.send_message("⏭️ Skipped!")
@@ -277,13 +305,9 @@ class MusicBot(commands.Cog):
             await interaction.response.send_message("This command can only be used in a server!")
             return
 
-        self.last_channel[interaction.guild_id] = interaction.channel
-
-        voice_client = interaction.guild.voice_client
-        if voice_client:
-            await voice_client.disconnect(force=True)
-            if interaction.guild_id is not None:
-                self.music_service.clear_queue(interaction.guild_id)
+        was_connected = interaction.guild.voice_client is not None
+        await self._teardown(interaction.guild)
+        if was_connected:
             await interaction.response.send_message("👋 Disconnected from voice channel!")
         else:
             await interaction.response.send_message("I'm not in a voice channel!")
@@ -303,6 +327,14 @@ class MusicBot(commands.Cog):
             before (discord.VoiceState): The member's voice state before the change.
             after (discord.VoiceState): The member's voice state after the change.
         """
+        if self.client.user and member.id == self.client.user.id and after.channel is None:
+            # The bot was removed from voice (kicked, channel deleted, or our own
+            # teardown). discord.py closes the connection; drop our state so the
+            # old queue cannot resurface on the next /play.
+            self.music_service.close_session(member.guild.id)
+            self.last_channel.pop(member.guild.id, None)
+            return
+
         if member.guild.voice_client is None:
             return
 
@@ -341,7 +373,4 @@ class MusicBot(commands.Cog):
             except discord.HTTPException:
                 pass  # Non-fatal. Continue with disconnection
 
-        await voice_client.disconnect(force=True)
-        self.music_service.clear_queue(guild.id)
-        self.music_service.clear_activity(guild.id)
-        self.music_service.clear_song_length(guild.id)
+        await self._teardown(guild)
