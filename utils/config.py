@@ -11,6 +11,5 @@ class BotConfig:
         self.MAX_TRACK_SECONDS = config_data.max_track_seconds
         self.MAX_DOWNLOAD_BYTES = config_data.max_download_bytes
 
-        self.DELETE_TIMER = 3
         self.INACTIVITY_TIMER = 600
         self.MAX_FILE_SIZE = 10485760

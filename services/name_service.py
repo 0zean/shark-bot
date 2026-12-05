@@ -5,6 +5,9 @@ from utils.helper import PROJECT_ROOT
 
 logger = logging.getLogger(__name__)
 
+# Discord rejects nicknames longer than this.
+MAX_NICKNAME_LENGTH = 32
+
 
 class NameService:
     """Generate random nicknames using a list of first names and towns."""
@@ -19,9 +22,15 @@ class NameService:
             self.towns = ["Nowhere"]
 
     def generate_random_nickname(self) -> str:
-        """Generate a random nickname using loaded names and towns.
+        """Generate a random nickname that Discord will accept.
+
+        About 1% of name/town pairs are too long, so draw again when that happens.
 
         Returns:
-            str: A random nickname.
+            str: A random nickname of at most ``MAX_NICKNAME_LENGTH`` characters.
         """
-        return f"{choice(self.names)} from {choice(self.towns)}"
+        for _ in range(20):
+            nickname = f"{choice(self.names)} from {choice(self.towns)}"
+            if len(nickname) <= MAX_NICKNAME_LENGTH:
+                return nickname
+        return nickname[:MAX_NICKNAME_LENGTH].rstrip()

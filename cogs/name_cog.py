@@ -1,4 +1,3 @@
-import asyncio
 import logging
 
 import discord
@@ -10,6 +9,9 @@ from utils.config import BotConfig
 
 logger = logging.getLogger(__name__)
 
+# Channel types that hold messages and support bulk deletion.
+_PURGEABLE = (discord.TextChannel, discord.VoiceChannel, discord.StageChannel, discord.Thread)
+
 
 class NameChanger(commands.Cog):
     """Cog for nickname management and channel cleanup commands."""
@@ -20,6 +22,7 @@ class NameChanger(commands.Cog):
         self.name_service = name_service
 
     @app_commands.command(name="name", description="Changes username to randomized one.")
+    @app_commands.guild_only()
     async def name(self, interaction: discord.Interaction) -> None:
         """Change the invoking user's nickname to a randomly generated one.
 
@@ -28,55 +31,58 @@ class NameChanger(commands.Cog):
         """
         await interaction.response.defer()
 
-        if not interaction.guild:
+        member = interaction.user
+        if not isinstance(member, discord.Member):
             await interaction.followup.send("This command can only be used in a server!")
             return
 
+        nickname = self.name_service.generate_random_nickname()
         try:
-            nickname = self.name_service.generate_random_nickname()
-            member = interaction.guild.get_member(interaction.user.id)
-            if member:
-                await member.edit(nick=nickname)
-                logger.info(
-                    "Changed nickname for user %s",
-                    interaction.user.id,
-                    extra={"user_id": interaction.user.id, "guild_id": interaction.guild.id},
-                )
-                await interaction.followup.send(f"Changed your nickname to: `{nickname}`")
+            await member.edit(nick=nickname)
+        except discord.Forbidden:
+            # Discord never lets a bot rename the server owner or anyone ranked above it.
+            await interaction.followup.send("I'm not allowed to change your nickname! 😭")
+            return
+        except discord.HTTPException:
+            logger.exception("Error changing nickname", extra={"user_id": member.id, "guild_id": member.guild.id})
+            await interaction.followup.send("Couldn't change your name! 😭")
+            return
 
-        except discord.HTTPException as e:
-            logger.error("Error changing nickname", exc_info=e)
-            await interaction.followup.send(f"Couldn't change your name! 😭 `{e}`")
+        logger.info(
+            "Changed nickname for user %s", member.id, extra={"user_id": member.id, "guild_id": member.guild.id}
+        )
+        await interaction.followup.send(f"Changed your nickname to: `{nickname}`")
 
     @app_commands.command(name="clean", description="Remove bot messages from the channel (default: 100)")
-    async def clean(self, interaction: discord.Interaction, limit: int = 100) -> None:
-        """Delete bot-authored messages from the current text channel.
+    @app_commands.describe(limit="How many recent messages to look through (1-500)")
+    @app_commands.guild_only()
+    @app_commands.default_permissions(manage_messages=True)
+    async def clean(self, interaction: discord.Interaction, limit: app_commands.Range[int, 1, 500] = 100) -> None:
+        """Delete bot-authored messages from the current channel.
+
+        The reply is ephemeral, so it is not one of the messages being cleaned and
+        leaves nothing behind to tidy up.
 
         Args:
             interaction (discord.Interaction): The Discord interaction.
             limit (int): Maximum number of messages to scan. Defaults to 100.
         """
-        await interaction.response.defer()
+        await interaction.response.defer(ephemeral=True)
 
-        if not interaction.guild:
-            await interaction.followup.send("This command can only be used in a server!")
+        channel = interaction.channel
+        if not isinstance(channel, _PURGEABLE):
+            await interaction.followup.send("This command can't be used in this kind of channel!", ephemeral=True)
             return
 
         try:
-            if isinstance(interaction.channel, discord.TextChannel):
-                deleted = await interaction.channel.purge(limit=limit + 1, check=lambda m: m.author == self.client.user)
-                confirm = await interaction.channel.send(f"Deleted `{len(deleted) - 1}` messages! 🧹")
-                logger.info(
-                    "Purged bot messages",
-                    extra={"guild_id": interaction.guild.id, "channel_id": interaction.channel.id},
-                )
-                await asyncio.sleep(self.config.DELETE_TIMER)
-                await confirm.delete()
-            else:
-                await interaction.followup.send("This command can only be used in text channels!")
-
+            deleted = await channel.purge(limit=limit, check=lambda m: m.author == self.client.user)
         except discord.Forbidden:
-            await interaction.followup.send("I don't have permission to delete messages!")
-        except discord.HTTPException as e:
-            logger.error("Error deleting messages", exc_info=e)
-            await interaction.followup.send(f"An error occurred while deleting messages: {e}")
+            await interaction.followup.send("I don't have permission to delete messages!", ephemeral=True)
+            return
+        except discord.HTTPException:
+            logger.exception("Error deleting messages", extra={"channel_id": channel.id})
+            await interaction.followup.send("An error occurred while deleting messages.", ephemeral=True)
+            return
+
+        logger.info("Purged %d bot messages", len(deleted), extra={"channel_id": channel.id})
+        await interaction.followup.send(f"Deleted `{len(deleted)}` messages! 🧹", ephemeral=True)

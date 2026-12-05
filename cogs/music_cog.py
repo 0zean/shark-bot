@@ -125,25 +125,6 @@ class MusicBot(commands.Cog):
         if guild.voice_client:
             await guild.voice_client.disconnect(force=True)
 
-    async def cog_app_command_error(
-        self, interaction: discord.Interaction, error: app_commands.AppCommandError
-    ) -> None:
-        """Answer the user when a command fails unexpectedly, so no interaction is left hanging.
-
-        Args:
-            interaction (discord.Interaction): The interaction whose command failed.
-            error (app_commands.AppCommandError): The error raised by the command.
-        """
-        logger.error("Unhandled error in /%s", interaction.command.name if interaction.command else "?", exc_info=error)
-        message = "Something went wrong running that command."
-        try:
-            if interaction.response.is_done():
-                await interaction.followup.send(message, ephemeral=True)
-            else:
-                await interaction.response.send_message(message, ephemeral=True)
-        except discord.HTTPException:
-            pass  # The interaction has expired; the error is already logged.
-
     async def cog_unload(self) -> None:
         """Cancel background tasks on cog unload."""
         self.check_inactivity.cancel()

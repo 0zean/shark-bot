@@ -3,6 +3,7 @@ import logging
 import os
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 from dotenv import load_dotenv
 
@@ -49,7 +50,30 @@ class BotClient(commands.Bot):
 
         await self.add_cog(MusicBot(self, config=config, music_service=music_service))
         await self.add_cog(NameChanger(self, config=config, name_service=name_service))
+        self.tree.error(self.on_app_command_error)
         await self.tree.sync()
+
+    async def on_app_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
+        """Answer the user when any slash command fails, so no interaction is left hanging.
+
+        Args:
+            interaction (discord.Interaction): The interaction whose command failed.
+            error (app_commands.AppCommandError): The error raised by the command.
+        """
+        if isinstance(error, app_commands.CheckFailure):
+            message = "You can't use that command here."
+        else:
+            logger.error(
+                "Unhandled error in /%s", interaction.command.name if interaction.command else "?", exc_info=error
+            )
+            message = "Something went wrong running that command."
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(message, ephemeral=True)
+            else:
+                await interaction.response.send_message(message, ephemeral=True)
+        except discord.HTTPException:
+            pass  # The interaction has expired; the error is already logged.
 
     async def on_ready(self) -> None:
         """Fired once the bot is connected and ready."""
