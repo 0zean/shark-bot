@@ -5,9 +5,6 @@ import os
 from pathlib import Path
 from urllib.parse import urlparse
 
-import discord
-from discord.channel import VocalGuildChannel
-
 from schemas.audio_model import AudioConfig
 
 logger = logging.getLogger(__name__)
@@ -34,6 +31,8 @@ def load_config() -> AudioConfig:
         audio_types=tuple(config["audio_types"]),
         max_track_seconds=config["limits"]["max_track_seconds"],
         max_download_bytes=config["limits"]["max_download_bytes"],
+        max_upload_bytes=config["limits"]["max_upload_bytes"],
+        inactivity_seconds=config["limits"]["inactivity_seconds"],
     )
 
 
@@ -108,17 +107,3 @@ async def get_audio_duration(source: str) -> int | None:
         # Covers a non-zero exit (empty stdout) and containers that report "N/A".
         logger.warning("ffprobe could not read a duration: %s", stderr.decode(errors="replace").strip())
         return None
-
-
-def get_user_voice_channel(interaction: discord.Interaction) -> VocalGuildChannel | None:
-    """Return the voice channel the interaction user is currently in.
-
-    Args:
-        interaction (discord.Interaction): The Discord interaction.
-
-    Returns:
-        VocalGuildChannel|None: The user's :class:`discord.channel.VocalGuildChannel`, or ``None``.
-    """
-    if isinstance(interaction.user, discord.Member) and interaction.user.voice and interaction.user.voice.channel:
-        return interaction.user.voice.channel
-    return None

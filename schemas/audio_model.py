@@ -27,3 +27,5 @@ class AudioConfig(BaseModel):
     audio_types: tuple[str, ...]
     max_track_seconds: int = Field(gt=0, description="Longest track that may be downloaded")
     max_download_bytes: int = Field(gt=0, description="Largest file yt-dlp may download")
+    max_upload_bytes: int = Field(gt=0, description="Largest attachment /play accepts")
+    inactivity_seconds: int = Field(gt=0, description="Leave voice after this long with nothing playing")

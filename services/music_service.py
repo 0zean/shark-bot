@@ -166,7 +166,8 @@ class MusicService:
         if not file_name.lower().endswith(self.config.AUDIO_TYPES):
             return False, f"Invalid file type! supported formats: `{', '.join(self.config.AUDIO_TYPES)}`"
         if file_size > self.config.MAX_FILE_SIZE:
-            return False, f"File greater than 10MB!: `{(file_size / 1_000_000):.2f}`"
+            limit_mb = self.config.MAX_FILE_SIZE / 1_048_576
+            return False, f"File is larger than {limit_mb:g} MB: `{file_size / 1_048_576:.2f} MB`"
         return True, None
 
     async def extract_track_info(

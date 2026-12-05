@@ -7,50 +7,71 @@ from discord import app_commands
 from discord.ext import commands
 from dotenv import load_dotenv
 
-# Load env vars first — before any os.getenv() or config_factory() calls
-load_dotenv()
-
-from cogs.music_cog import MusicBot  # noqa: E402
-from cogs.name_cog import NameChanger  # noqa: E402
-from extractors.youtube_extractor import reset_download_dir  # noqa: E402
-from services.music_service import MusicService  # noqa: E402
-from services.name_service import NameService  # noqa: E402
-from utils.config import BotConfig  # noqa: E402
+from cogs.music_cog import MusicBot
+from cogs.name_cog import NameChanger
+from extractors.youtube_extractor import reset_download_dir
+from services.music_service import MusicService
+from services.name_service import NameService
+from utils.config import BotConfig
 from utils.helper import load_config
 
-# Configure root logger
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-)
 logger = logging.getLogger("shark_bot")
 
-# Intialize intents at entry
-intents = discord.Intents.default()
-intents.message_content = True
-intents.voice_states = True
+# Attributes every LogRecord has; anything else on a record was passed via ``extra=``.
+_STANDARD_RECORD_FIELDS = frozenset(vars(logging.makeLogRecord({}))) | {"message", "asctime"}
 
-config = BotConfig(load_config())
+
+class ContextFormatter(logging.Formatter):
+    """Formatter that appends ``extra=`` fields (guild_id, user_id, ...) to the line."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        line = super().format(record)
+        context = " ".join(f"{k}={v}" for k, v in vars(record).items() if k not in _STANDARD_RECORD_FIELDS)
+        return f"{line} [{context}]" if context else line
+
+
+def configure_logging() -> None:
+    """Send all logging, including discord.py's and yt-dlp's, to stderr in one format."""
+    handler = logging.StreamHandler()
+    handler.setFormatter(ContextFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s"))
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
+
+
+def build_intents() -> discord.Intents:
+    """Return the gateway intents the bot needs, and no more.
+
+    The bot is driven by slash commands, which need no intent. ``guilds`` keeps the
+    guild and channel cache; ``voice_states`` tells it who is in its voice channel.
+    Message events are not subscribed to, so no privileged intent is required.
+    """
+    intents = discord.Intents.none()
+    intents.guilds = True
+    intents.voice_states = True
+    return intents
 
 
 class BotClient(commands.Bot):
     """Main bot client. Loads cogs and syncs slash commands on startup."""
 
-    def __init__(self) -> None:
+    def __init__(self, config: BotConfig) -> None:
         super().__init__(
-            command_prefix="!",  # Prefix still required but slash commands are primary
-            intents=intents,
+            # A prefix is mandatory for commands.Bot; mentions need no message-content intent.
+            command_prefix=commands.when_mentioned,
+            intents=build_intents(),
+            # No message events are received, so there is nothing to cache.
+            max_messages=None,
         )
+        self.config = config
 
     async def setup_hook(self) -> None:
         """Called by discord.py before the bot connects. Registers cogs."""
         reset_download_dir()
-        music_service = MusicService(config)
-        name_service = NameService()
 
-        await self.add_cog(MusicBot(self, config=config, music_service=music_service))
-        await self.add_cog(NameChanger(self, config=config, name_service=name_service))
+        await self.add_cog(MusicBot(self, music_service=MusicService(self.config)))
+        await self.add_cog(NameChanger(self, name_service=NameService()))
         self.tree.error(self.on_app_command_error)
+        # Syncing on every start is simple and well inside Discord's limits for a bot
+        # that restarts a few times a month. Move it behind a command if that changes.
         await self.tree.sync()
 
     async def on_app_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
@@ -83,13 +104,16 @@ class BotClient(commands.Bot):
 
 async def main() -> None:
     """Entry point: validates token then starts the bot."""
+    load_dotenv()
+    configure_logging()
+
     token = os.getenv("DISCORD_TOKEN")
     if not token:
         raise RuntimeError(
             "DISCORD_TOKEN environment variable is missing or empty. Set it in your .env file before starting the bot."
         )
 
-    async with BotClient() as client:
+    async with BotClient(BotConfig(load_config())) as client:
         await client.start(token)
 
 

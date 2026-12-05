@@ -10,7 +10,6 @@ from discord.ext import commands, tasks
 
 from schemas.track import Track
 from services.music_service import MusicService
-from utils.config import BotConfig
 from utils.helper import convert_time
 
 logger = logging.getLogger(__name__)
@@ -31,9 +30,8 @@ class MusicBot(commands.Cog):
     All business logic is delegated to :class:`services.music_service.MusicService`.
     """
 
-    def __init__(self, client: commands.Bot, config: BotConfig, music_service: MusicService) -> None:
+    def __init__(self, client: commands.Bot, music_service: MusicService) -> None:
         self.client: commands.Bot = client
-        self.config: BotConfig = config
         self.music_service: MusicService = music_service
         self.last_channel: dict[int | None, discord.interactions.InteractionChannel | None] = {}
         self.check_inactivity.start()

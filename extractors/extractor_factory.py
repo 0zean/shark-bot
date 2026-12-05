@@ -2,8 +2,8 @@ from urllib.parse import urlparse
 
 from extractors.cdn_extractor import CdnExtractor
 from extractors.soundcloud_extractor import SoundCloudExtractor
+from extractors.track_extractor import TrackExtractor
 from extractors.youtube_extractor import YouTubeExtractor
-from utils.track_extractor import TrackExtractor
 
 _DISCORD_CDN_HOSTS = frozenset({"cdn.discordapp.com", "media.discordapp.net"})
 
@@ -19,7 +19,7 @@ def get_extractor(search: str) -> TrackExtractor:
         search (str): A search query or URL string.
 
     Returns:
-        TrackExtractor: A :class:`utils.track_extractor.TrackExtractor` instance.
+        TrackExtractor: A :class:`extractors.track_extractor.TrackExtractor` instance.
     """
     url = urlparse(search.strip())
     host = (url.hostname or "").lower()

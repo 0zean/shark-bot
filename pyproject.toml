@@ -1,12 +1,10 @@
 [project]
 name = "shark-bot"
 version = "0.1.0"
-description = "Add your description here"
+description = "Discord music bot with slash commands"
 readme = "README.md"
 requires-python = ">=3.12.11"
 dependencies = [
-    "asyncio>=4.0.0",
-    "dave-py>=0.1.2",
     # discord.py 2.7.1 does not call davey 0.2's prepare_transition/execute_transition,
     # so with davey>=0.2 voice is sent unencrypted and listeners hear silence.
     # Remove this pin once discord.py supports davey 0.2.
@@ -15,7 +13,6 @@ dependencies = [
     "discord-py[voice]>=2.7.1",
     "pydantic>=2.13.4",
     "python-dotenv>=1.2.2",
-    "uvloop>=0.22.1",
     "yt-dlp[default]>=2026.7.4",
 ]
 
