@@ -5,14 +5,16 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12.11"
 dependencies = [
-    "aiohttp>=3.14.1",
     "asyncio>=4.0.0",
     "dave-py>=0.1.2",
+    # discord.py 2.7.1 does not call davey 0.2's prepare_transition/execute_transition,
+    # so with davey>=0.2 voice is sent unencrypted and listeners hear silence.
+    # Remove this pin once discord.py supports davey 0.2.
+    "davey>=0.1.7,<0.2",
     "deno>=2.9.2",
     "discord-py[voice]>=2.7.1",
     "pydantic>=2.13.4",
     "python-dotenv>=1.2.2",
-    "soundfile>=0.14.0",
     "uvloop>=0.22.1",
     "yt-dlp[default]>=2026.7.4",
 ]
