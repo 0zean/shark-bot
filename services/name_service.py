@@ -23,7 +23,6 @@ class NameService:
 
     def generate_random_nickname(self) -> str:
         """Generate a random nickname that Discord will accept.
-
         If name/town pair is too long, draw again.
 
         Returns:
