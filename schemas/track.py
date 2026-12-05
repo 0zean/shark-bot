@@ -4,7 +4,7 @@ from pydantic import BaseModel
 
 
 class TrackSource(Enum):
-    """Where a track's audio lives, which decides how it is played and cleaned up."""
+    """Where a track's audio lives, which decides how it is read and cleaned up."""
 
     DOWNLOAD = "download"  # local temp file owned by the track; deleted once it is no longer needed
     ATTACHMENT = "attachment"  # complete file served from Discord's CDN

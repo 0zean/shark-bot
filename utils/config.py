@@ -4,8 +4,8 @@ from utils.helper import load_config
 
 class BotConfig:
     def __init__(self, config_data: AudioConfig):
-        self.LOCAL_FFMPEG_OPTIONS = config_data.local_ffmpeg_options
-        self.STREAM_FFMPEG_OPTIONS = config_data.stream_ffmpeg_options
+        self.FILE_FFMPEG_OPTIONS = config_data.file_ffmpeg_options
+        self.HTTP_FFMPEG_OPTIONS = config_data.http_ffmpeg_options
         self.YDL_OPTIONS = config_data.yt_dlp_options
         self.AUDIO_TYPES = config_data.audio_types
         self.MAX_TRACK_SECONDS = config_data.max_track_seconds

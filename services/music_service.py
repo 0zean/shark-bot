@@ -210,14 +210,15 @@ class MusicService:
             return None, f"An error occurred while searching for: `{search}`"
 
     def get_ffmpeg_options(self, track: Track) -> dict[str, str]:
-        """Return the appropriate FFmpeg options dict for a given track.
+        """Return the FFmpeg options for a track, chosen by how its audio is read.
 
         Args:
-            track (Track): The track whose source determines streaming vs local options.
+            track (Track): The track about to be played.
 
         Returns:
-            dict[str,str]: A FFmpeg options dictionary suitable for :class:`discord.FFmpegOpusAudio`.
+            dict[str,str]: ``before_options`` / ``options`` for :class:`discord.FFmpegOpusAudio`.
         """
-        if track.source is TrackSource.STREAM:
-            return self.config.STREAM_FFMPEG_OPTIONS
-        return self.config.LOCAL_FFMPEG_OPTIONS
+        if track.source is TrackSource.DOWNLOAD:
+            return self.config.FILE_FFMPEG_OPTIONS
+        # Attachments and streams are both read over HTTP.
+        return self.config.HTTP_FFMPEG_OPTIONS

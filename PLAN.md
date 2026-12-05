@@ -17,7 +17,7 @@ Each unit below is independent unless a dependency is stated, and is sized to be
 | 7 | `/play` flow and playback errors — **done** (not deployed to `/opt`) | P1 | medium, after 5 |
 | 8 | YouTube/SoundCloud extraction and yt-dlp config — **done** (not deployed to `/opt`) | P2 | small |
 | 9 | `/name` and `/clean` — **done** (not deployed to `/opt`) | P2 | small |
-| 10 | FFmpeg options | P2 | small |
+| 10 | FFmpeg options — **done** (not deployed to `/opt`; Opus passthrough left as an option) | P2 | small |
 | 11 | Bot setup, intents, dependencies | P2 | small |
 | 12 | Tests and lint baseline | P3 | medium, after 4–6 |
 

@@ -28,8 +28,8 @@ def load_config() -> AudioConfig:
         config = json.load(f)
 
     return AudioConfig(
-        local_ffmpeg_options=config["ffmpeg"]["local"],
-        stream_ffmpeg_options=config["ffmpeg"]["stream"],
+        file_ffmpeg_options=config["ffmpeg"]["file"],
+        http_ffmpeg_options=config["ffmpeg"]["http"],
         yt_dlp_options=config["ydl"],
         audio_types=tuple(config["audio_types"]),
         max_track_seconds=config["limits"]["max_track_seconds"],

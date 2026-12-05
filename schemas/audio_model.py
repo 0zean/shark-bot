@@ -19,8 +19,10 @@ class YtDLP(BaseModel):
 
 
 class AudioConfig(BaseModel):
-    local_ffmpeg_options: dict[str, str]
-    stream_ffmpeg_options: dict[str, str]
+    # Options for input read from disk. Network flags are invalid here: FFmpeg exits on them.
+    file_ffmpeg_options: dict[str, str]
+    # Options for input read over HTTP(S): reconnect if the connection drops mid-track.
+    http_ffmpeg_options: dict[str, str]
     yt_dlp_options: YtDLP
     audio_types: tuple[str, ...]
     max_track_seconds: int = Field(gt=0, description="Longest track that may be downloaded")
