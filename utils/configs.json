@@ -1,18 +1,16 @@
 {
     "ffmpeg": {
-        "local": {
-            "before_options": "-nobenchmark -loglevel error -hide_banner -nostats",
-            "options": "-vn -fflags nobuffer+fastseek"
+        "file": {
+            "options": "-vn"
         },
-        "stream": {
-            "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -analyzeduration 0 -loglevel error",
-            "options": "-vn -fflags nobuffer+fastseek"
+        "http": {
+            "before_options": "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5",
+            "options": "-vn"
         }
     },
     "ydl": {
         "format": "bestaudio[ext=mp3]/bestaudio/best",
         "noplaylist": true,
-        "nocheckcertificate": true,
         "source_address": "0.0.0.0",
         "cookiefile": "cookies.txt",
         "extractor_args": {
@@ -20,6 +18,12 @@
                 "player_client": ["default", "web_embedded"]
             }
         }
+    },
+    "limits": {
+        "max_track_seconds": 1200,
+        "max_download_bytes": 300000000,
+        "max_upload_bytes": 10485760,
+        "inactivity_seconds": 600
     },
     "audio_types": [
         ".mp3",

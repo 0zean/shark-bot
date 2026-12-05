@@ -1,46 +1,81 @@
 import logging
-import os
-from datetime import datetime, timezone
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
 
+from extractors.errors import TrackRejectedError
 from extractors.extractor_factory import get_extractor
-from schemas.track import Track
+from schemas.track import Track, TrackSource
 from utils.config import BotConfig
 from utils.helper import get_audio_duration
 
 logger = logging.getLogger(__name__)
 
 
+@dataclass
+class GuildSession:
+    """Everything the bot remembers about one guild while it is in a voice channel.
+
+    A session exists from the moment the bot joins voice until it leaves. Closing
+    the session is the whole of state cleanup, so nothing can outlive a disconnect.
+    """
+
+    queue: list[Track] = field(default_factory=list)
+    # Last time something happened: a command, a user joining, or audio playing.
+    last_activity: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
 class MusicService:
     """Business logic layer for music playback.
 
-    Manages per-guild queues, activity timestamps, and track extraction.
+    Manages per-guild sessions (queue and activity) and track extraction.
     Does not depend on Discord primitives.
     """
 
     def __init__(self, config: BotConfig) -> None:
         self.config = config
-        self.queue: dict[int, list[Track]] = {}
-        self.last_activity: dict[int, datetime] = {}
-        # Per-guild accumulated song duration (seconds) used to extend the
-        # inactivity grace period while tracks are queued.
-        self._song_length: dict[int, int] = {}
+        self._sessions: dict[int, GuildSession] = {}
 
     # ------------------------------------------------------------------
-    # Queue management
+    # Session lifecycle
     # ------------------------------------------------------------------
 
-    def get_queue(self, guild_id: int) -> list[Track]:
-        """Return (and lazily initialise) the track queue for a guild.
+    def open_session(self, guild_id: int) -> GuildSession:
+        """Return the guild's session, creating it if the bot has just joined voice.
 
         Args:
             guild_id (int): The Discord guild ID.
 
         Returns:
-            list[Track]: The mutable track queue for the guild.
+            GuildSession: The live session for the guild.
         """
-        if guild_id not in self.queue:
-            self.queue[guild_id] = []
-        return self.queue[guild_id]
+        return self._sessions.setdefault(guild_id, GuildSession())
+
+    def get_session(self, guild_id: int) -> GuildSession | None:
+        """Return the guild's session, or ``None`` if the bot is not in voice there.
+
+        Args:
+            guild_id (int): The Discord guild ID.
+        """
+        return self._sessions.get(guild_id)
+
+    def close_session(self, guild_id: int) -> None:
+        """Forget everything about a guild and delete its queued downloads.
+
+        Safe to call when no session exists.
+
+        Args:
+            guild_id (int): The Discord guild ID.
+        """
+        session = self._sessions.pop(guild_id, None)
+        if session is None:
+            return
+        for track in session.queue:
+            self.discard_track(track)
+
+    # ------------------------------------------------------------------
+    # Queue management
+    # ------------------------------------------------------------------
 
     def add_to_queue(self, guild_id: int, track: Track) -> None:
         """Append a track to the guild's queue.
@@ -49,70 +84,69 @@ class MusicService:
             guild_id (int): The Discord guild ID.
             track (Track): The track to add.
         """
-        self.get_queue(guild_id).append(track)
+        self.open_session(guild_id).queue.append(track)
 
-    def clear_queue(self, guild_id: int) -> None:
-        """Clear all queued tracks for a guild.
+    def next_track(self, guild_id: int) -> Track | None:
+        """Remove and return the next queued track.
 
         Args:
             guild_id (int): The Discord guild ID.
+
+        Returns:
+            Track|None: The next track, or ``None`` if the queue is empty or there is no session.
         """
-        if guild_id in self.queue:
-            self.queue[guild_id].clear()
+        session = self._sessions.get(guild_id)
+        if session is None or not session.queue:
+            return None
+        return session.queue.pop(0)
+
+    def discard_track(self, track: Track) -> None:
+        """Release whatever a track holds once it will not be played (again).
+
+        Only downloaded tracks own a file; attachments and streams hold nothing.
+        Safe to call more than once and from the audio player thread.
+
+        Args:
+            track (Track): The track that finished, failed, or was dropped from a queue.
+        """
+        if track.source is not TrackSource.DOWNLOAD:
+            return
+        try:
+            Path(track.url).unlink(missing_ok=True)
+        except OSError:
+            logger.warning("Failed to remove downloaded file: %s", track.url)
 
     # ------------------------------------------------------------------
     # Activity tracking
     # ------------------------------------------------------------------
 
     def update_activity(self, guild_id: int) -> None:
-        """Record the current UTC time as the latest activity for a guild.
+        """Record the current UTC time as the latest activity for a guild's session.
+
+        Does nothing when the bot has no session in the guild.
 
         Args:
             guild_id (int): The Discord guild ID.
         """
-        self.last_activity[guild_id] = datetime.now(timezone.utc)
-
-    def clear_activity(self, guild_id: int) -> None:
-        """Remove the activity timestamp for a guild.
-
-        Args:
-            guild_id (int): The Discord guild ID.
-        """
-        self.last_activity.pop(guild_id, None)
+        session = self._sessions.get(guild_id)
+        if session is not None:
+            session.last_activity = datetime.now(UTC)
 
     def get_inactive_guilds(self) -> list[int]:
-        """Return guild IDs whose last activity exceeds the inactivity threshold.
+        """Return guild IDs whose session has had no activity for the inactivity threshold.
+
+        Playback counts as activity only because the caller records it (see
+        ``MusicBot.check_inactivity``); this method knows nothing about audio.
 
         Returns:
             list[int]: A list of guild IDs that should be disconnected.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         return [
             guild_id
-            for guild_id, last_active in self.last_activity.items()
-            if (now - last_active).total_seconds() > self.config.INACTIVITY_TIMER + self._song_length.get(guild_id, 0)
+            for guild_id, session in self._sessions.items()
+            if (now - session.last_activity).total_seconds() > self.config.INACTIVITY_TIMER
         ]
-
-    # ------------------------------------------------------------------
-    # Song-length tracking (per-guild inactivity grace period)
-    # ------------------------------------------------------------------
-
-    def add_song_length(self, guild_id: int, duration: int) -> None:
-        """Accumulate a track's duration into the guild's inactivity grace period.
-
-        Args:
-            guild_id (int): The Discord guild ID.
-            duration (int): Track duration in seconds.
-        """
-        self._song_length[guild_id] = self._song_length.get(guild_id, 0) + duration
-
-    def clear_song_length(self, guild_id: int) -> None:
-        """Reset the accumulated song length for a guild (e.g. after disconnect).
-
-        Args:
-            guild_id (int): The Discord guild ID.
-        """
-        self._song_length.pop(guild_id, None)
 
     # ------------------------------------------------------------------
     # File validation & track extraction
@@ -132,7 +166,8 @@ class MusicService:
         if not file_name.lower().endswith(self.config.AUDIO_TYPES):
             return False, f"Invalid file type! supported formats: `{', '.join(self.config.AUDIO_TYPES)}`"
         if file_size > self.config.MAX_FILE_SIZE:
-            return False, f"File greater than 10MB!: `{(file_size / 1_000_000):.2f}`"
+            limit_mb = self.config.MAX_FILE_SIZE / 1_048_576
+            return False, f"File is larger than {limit_mb:g} MB: `{file_size / 1_048_576:.2f} MB`"
         return True, None
 
     async def extract_track_info(
@@ -151,7 +186,14 @@ class MusicService:
         """
         if file_url and file_name:
             duration = await get_audio_duration(file_url)
-            return Track(url=file_url, title=file_name, thumbnail_url=None, duration=duration), None
+            upload = Track(
+                url=file_url,
+                title=file_name,
+                thumbnail_url=None,
+                duration=duration,
+                source=TrackSource.ATTACHMENT,
+            )
+            return upload, None
 
         if not search:
             return None, "You need to provide a search query or a file!"
@@ -159,20 +201,25 @@ class MusicService:
         try:
             extractor = get_extractor(search=search)
             track = await extractor.extract(search=search, config=self.config)
+            if track is None:
+                return None, f"Nothing found for: `{search}`"
             return track, None
+        except TrackRejectedError as e:
+            return None, str(e)
         except Exception:
             logger.exception("Error extracting track info", extra={"search": search})
             return None, f"An error occurred while searching for: `{search}`"
 
     def get_ffmpeg_options(self, track: Track) -> dict[str, str]:
-        """Return the appropriate FFmpeg options dict for a given track URL.
+        """Return the FFmpeg options for a track, chosen by how its audio is read.
 
         Args:
-            track (Track): The track whose URL determines streaming vs local options.
+            track (Track): The track about to be played.
 
         Returns:
-            dict[str,str]: A FFmpeg options dictionary suitable for :class:`discord.FFmpegOpusAudio`.
+            dict[str,str]: ``before_options`` / ``options`` for :class:`discord.FFmpegOpusAudio`.
         """
-        if "cdn.discordapp.com" in track.url or os.path.isfile(track.url):
-            return self.config.LOCAL_FFMPEG_OPTIONS
-        return self.config.STREAM_FFMPEG_OPTIONS
+        if track.source is TrackSource.DOWNLOAD:
+            return self.config.FILE_FFMPEG_OPTIONS
+        # Attachments and streams are both read over HTTP.
+        return self.config.HTTP_FFMPEG_OPTIONS

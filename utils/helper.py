@@ -1,20 +1,18 @@
-import io
+import asyncio
 import json
 import logging
 import os
-from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
-
-import aiohttp
-import discord
-import soundfile as sf  # type: ignore[import-untyped]
-from discord.channel import VocalGuildChannel
+from pathlib import Path
+from urllib.parse import urlparse
 
 from schemas.audio_model import AudioConfig
 
 logger = logging.getLogger(__name__)
 
-# Default timeout applied to all outbound HTTP requests in this module
-_DEFAULT_TIMEOUT = aiohttp.ClientTimeout(total=10)
+# Data and config files are found from here, not from the working directory.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+_PROBE_TIMEOUT_SECONDS = 10
 
 
 def load_config() -> AudioConfig:
@@ -23,17 +21,18 @@ def load_config() -> AudioConfig:
     Returns:
         AudioConfig: A validated :class:`schemas.audio_model.AudioConfig` instance.
     """
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    config_path = os.path.join(script_dir, "configs.json")
-
-    with open(config_path, encoding="utf-8") as f:
+    with open(PROJECT_ROOT / "utils" / "configs.json", encoding="utf-8") as f:
         config = json.load(f)
 
     return AudioConfig(
-        local_ffmpeg_options=config["ffmpeg"]["local"],
-        stream_ffmpeg_options=config["ffmpeg"]["stream"],
+        file_ffmpeg_options=config["ffmpeg"]["file"],
+        http_ffmpeg_options=config["ffmpeg"]["http"],
         yt_dlp_options=config["ydl"],
         audio_types=tuple(config["audio_types"]),
+        max_track_seconds=config["limits"]["max_track_seconds"],
+        max_download_bytes=config["limits"]["max_download_bytes"],
+        max_upload_bytes=config["limits"]["max_upload_bytes"],
+        inactivity_seconds=config["limits"]["inactivity_seconds"],
     )
 
 
@@ -71,57 +70,40 @@ def convert_time(seconds: int | None) -> str:
     return f"{minute:02d}:{sec:02d}"
 
 
-async def get_audio_duration(url: str) -> int | None:
-    """Fetch and return the duration of a remote audio file in seconds.
+async def get_audio_duration(source: str) -> int | None:
+    """Return the duration of an audio file in seconds, read from its container headers.
+
+    Uses ``ffprobe`` so every format FFmpeg can play is supported and only the
+    headers are fetched, never the whole file.
 
     Args:
-        url (str): URL of the audio file to inspect.
-        session (aiohttp.ClientSession|None): An optional pre-existing :class:`aiohttp.ClientSession` to
-            reuse. When ``None`` a new session with a 10 s timeout is created
-            for this call only.
+        source (str): URL or local path of the audio file to inspect.
 
     Returns:
-        int|None: Rounded duration in seconds, or ``None`` if the file cannot be read.
+        int|None: Rounded duration in seconds, or ``None`` if it cannot be determined.
     """
     try:
-        async with aiohttp.ClientSession(timeout=_DEFAULT_TIMEOUT) as session:
-            async with session.get(url) as response:
-                if response.status != 200:
-                    logger.warning("Failed to download audio file — HTTP %s", response.status, extra={"url": url})
-                    return None
-                audio_bytes = io.BytesIO(await response.read())
-                with sf.SoundFile(audio_bytes) as audio_file:
-                    return round(len(audio_file) / audio_file.samplerate)
-    except aiohttp.ClientError as e:
-        logger.error("HTTP error in get_audio_duration", exc_info=e, extra={"url": url})
+        process = await asyncio.create_subprocess_exec(
+            "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", source,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )  # fmt: skip
+    except OSError:
+        logger.exception("Could not start ffprobe")
         return None
 
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=_PROBE_TIMEOUT_SECONDS)
+    except TimeoutError:
+        process.kill()
+        await process.wait()
+        logger.warning("ffprobe timed out", extra={"source": source})
+        return None
 
-def get_user_voice_channel(interaction: discord.Interaction) -> VocalGuildChannel | None:
-    """Return the voice channel the interaction user is currently in.
-
-    Args:
-        interaction (discord.Interaction): The Discord interaction.
-
-    Returns:
-        VocalGuildChannel|None: The user's :class:`discord.channel.VocalGuildChannel`, or ``None``.
-    """
-    if isinstance(interaction.user, discord.Member) and interaction.user.voice and interaction.user.voice.channel:
-        return interaction.user.voice.channel
-    return None
-
-
-def clean_youtube_url(url: str) -> str:
-    """Strip the ``list`` (playlist) query parameter from a YouTube URL.
-
-    Args:
-        url (str): A YouTube video URL, potentially containing playlist parameters.
-
-    Returns:
-        str: The cleaned URL with the ``list`` query parameter removed.
-    """
-    parsed = urlparse(url)
-    query_params = parse_qs(parsed.query)
-    query_params.pop("list", None)
-    new_query = urlencode(query_params, doseq=True)
-    return urlunparse(parsed._replace(query=new_query))
+    try:
+        return round(float(stdout.decode().strip()))
+    except ValueError:
+        # Covers a non-zero exit (empty stdout) and containers that report "N/A".
+        logger.warning("ffprobe could not read a duration: %s", stderr.decode(errors="replace").strip())
+        return None
