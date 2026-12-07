@@ -49,9 +49,31 @@ class FakeTextChannel:
 
     def __init__(self) -> None:
         self.sent: list[str] = []
+        self.messages: list[FakeMessage] = []
 
-    async def send(self, content: str | None = None, *, embed: discord.Embed | None = None) -> None:
+    async def send(
+        self, content: str | None = None, *, embed: discord.Embed | None = None, view: object = None
+    ) -> "FakeMessage":
         self.sent.append(f"{embed.title}: {embed.description}" if embed else str(content))
+        self.messages.append(FakeMessage(self, view))
+        return self.messages[-1]
+
+    def get_partial_message(self, message_id: int) -> "FakeMessage":
+        return next(m for m in self.messages if m.id == message_id)
+
+
+class FakeMessage:
+    """A sent message; ``view`` is the buttons currently attached to it."""
+
+    _ids = iter(range(1, 1_000_000))
+
+    def __init__(self, channel: object, view: object = None) -> None:
+        self.id = next(FakeMessage._ids)
+        self.channel = channel
+        self.view = view
+
+    async def edit(self, *, view: object = None) -> None:
+        self.view = view
 
 
 class FakeVoiceClient(discord.VoiceClient):
@@ -60,6 +82,7 @@ class FakeVoiceClient(discord.VoiceClient):
     def __init__(self, guild: "FakeGuild", channel: "FakeVoiceChannel") -> None:
         self._guild, self._channel = guild, channel
         self.connected = True
+        self.paused = False
         self.current: object | None = None
         self.after: Callable[[Exception | None], None] | None = None
         self.started: list[str] = []
@@ -72,7 +95,25 @@ class FakeVoiceClient(discord.VoiceClient):
         return self.connected
 
     def is_playing(self) -> bool:
-        return self.current is not None
+        return self.current is not None and not self.paused
+
+    def is_paused(self) -> bool:
+        return self.current is not None and self.paused
+
+    def pause(self) -> None:
+        self.paused = True
+
+    def resume(self) -> None:
+        self.paused = False
+
+    @property
+    def source(self):
+        return self.current
+
+    @source.setter
+    def source(self, value) -> None:
+        # Like discord.py: replacing the source resumes the player.
+        self.current, self.paused = value, False
 
     def play(self, source, *, after=None, **_: object) -> None:
         if self.current is not None:
@@ -81,7 +122,7 @@ class FakeVoiceClient(discord.VoiceClient):
         self.started.append(os.path.basename(source.url))
 
     def stop(self) -> None:
-        self.current = None
+        self.current, self.paused = None, False
 
     async def disconnect(self, *, force: bool = False) -> None:
         # Like discord.py: the player stops and its `after` callback's work runs
@@ -94,7 +135,7 @@ class FakeVoiceClient(discord.VoiceClient):
 
     async def finish_track(self) -> None:
         """Simulate the current track ending: the player goes idle, then calls `after` off-loop."""
-        after, self.current = self.after, None
+        after, self.current, self.paused = self.after, None, False
         assert after is not None
         await asyncio.get_running_loop().run_in_executor(None, after, None)
         await asyncio.sleep(0.05)  # let the scheduled advance run
@@ -135,6 +176,7 @@ def make_member(user_id: int = 42, voice_channel: FakeVoiceChannel | None = None
 
     class _Member(discord.Member):
         id = user_id
+        display_name = "Ann"
         voice = SimpleNamespace(channel=voice_channel) if voice_channel else None
 
         def __init__(self) -> None:
@@ -144,11 +186,24 @@ def make_member(user_id: int = 42, voice_channel: FakeVoiceChannel | None = None
 
 
 class FakeFollowup:
-    def __init__(self) -> None:
+    def __init__(self, channel: object = None) -> None:
         self.sent: list[tuple[str, bool]] = []
+        self.channel = channel
 
-    async def send(self, content: str | None = None, *, embed: discord.Embed | None = None, ephemeral: bool = False):
+    async def send(
+        self,
+        content: str | None = None,
+        *,
+        embed: discord.Embed | None = None,
+        view: object = None,
+        ephemeral: bool = False,
+        wait: bool = True,
+    ):
         self.sent.append((str(embed.title) if embed else str(content), ephemeral))
+        message = FakeMessage(self.channel, view)
+        if isinstance(self.channel, FakeTextChannel):
+            self.channel.messages.append(message)
+        return message
 
     @property
     def texts(self) -> list[str]:
@@ -159,12 +214,18 @@ class FakeResponse:
     def __init__(self) -> None:
         self.deferred_ephemeral: bool | None = None
         self.sent: list[str] = []
+        self.ephemeral: list[bool] = []
+        self.edited_views: list[object] = []
 
     async def defer(self, *, ephemeral: bool = False) -> None:
         self.deferred_ephemeral = ephemeral
 
     async def send_message(self, content: str, *, ephemeral: bool = False) -> None:
         self.sent.append(content)
+        self.ephemeral.append(ephemeral)
+
+    async def edit_message(self, *, view: object = None) -> None:
+        self.edited_views.append(view)
 
     def is_done(self) -> bool:
         return self.deferred_ephemeral is not None
@@ -176,7 +237,7 @@ def make_interaction(guild: FakeGuild | None, user: object, channel: object = No
         guild_id=guild.id if guild else None,
         user=user,
         channel=channel,
-        followup=FakeFollowup(),
+        followup=FakeFollowup(channel),
         response=FakeResponse(),
         command=SimpleNamespace(name="test"),
     )

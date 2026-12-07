@@ -5,6 +5,7 @@ from pathlib import Path
 
 from extractors.errors import TrackRejectedError
 from extractors.extractor_factory import get_extractor
+from schemas.effects import Effects
 from schemas.track import Track, TrackSource
 from utils.config import BotConfig
 from utils.helper import get_audio_duration
@@ -23,12 +24,16 @@ class GuildSession:
     queue: list[Track] = field(default_factory=list)
     # Last time something happened: a command, a user joining, or audio playing.
     last_activity: datetime = field(default_factory=lambda: datetime.now(UTC))
+    # Chosen by the listeners; kept from track to track until the bot leaves.
+    effects: Effects = field(default_factory=Effects)
+    # time.monotonic() before which effects may not change again (each change restarts FFmpeg).
+    effects_locked_until: float = 0.0
 
 
 class MusicService:
     """Business logic layer for music playback.
 
-    Manages per-guild sessions (queue and activity) and track extraction.
+    Manages per-guild sessions (queue, activity and effects) and track extraction.
     Does not depend on Discord primitives.
     """
 
@@ -210,16 +215,56 @@ class MusicService:
             logger.exception("Error extracting track info", extra={"search": search})
             return None, f"An error occurred while searching for: `{search}`"
 
-    def get_ffmpeg_options(self, track: Track) -> dict[str, str]:
+    # ------------------------------------------------------------------
+    # Effects & FFmpeg options
+    # ------------------------------------------------------------------
+
+    def supports_effects(self, track: Track) -> bool:
+        """Whether effects can be applied to a track.
+
+        Changing an effect restarts FFmpeg at the current position. Only a local
+        file can be reopened at an exact position instantly, so only downloads qualify.
+
+        Args:
+            track (Track): The track in question.
+        """
+        return track.source is TrackSource.DOWNLOAD
+
+    def effects_for(self, guild_id: int, track: Track) -> Effects:
+        """Return the effects ``track`` should be played with in a guild.
+
+        Args:
+            guild_id (int): The Discord guild ID.
+            track (Track): The track about to be played.
+
+        Returns:
+            Effects: The guild's chosen effects, or none if the track does not support them.
+        """
+        session = self._sessions.get(guild_id)
+        if session is None or not self.supports_effects(track):
+            return Effects()
+        return session.effects
+
+    def get_ffmpeg_options(self, track: Track, effects: Effects | None = None, start: float = 0.0) -> dict[str, str]:
         """Return the FFmpeg options for a track, chosen by how its audio is read.
 
         Args:
             track (Track): The track about to be played.
+            effects (Effects | None): Effects to apply as an audio filter chain.
+            start (float): Seconds into the track to start at.
 
         Returns:
-            dict[str,str]: ``before_options`` / ``options`` for :class:`discord.FFmpegOpusAudio`.
+            dict[str,str]: ``before_options`` / ``options`` for an FFmpeg audio source.
         """
-        if track.source is TrackSource.DOWNLOAD:
-            return self.config.FILE_FFMPEG_OPTIONS
         # Attachments and streams are both read over HTTP.
-        return self.config.HTTP_FFMPEG_OPTIONS
+        base = (
+            self.config.FILE_FFMPEG_OPTIONS if track.source is TrackSource.DOWNLOAD else self.config.HTTP_FFMPEG_OPTIONS
+        )
+        options = dict(base)
+        if start > 0:
+            # Before the input, so FFmpeg seeks rather than decoding and discarding.
+            options["before_options"] = f"{base.get('before_options', '')} -ss {start:.3f}".strip()
+        chain = effects.filter_chain() if effects else None
+        if chain:
+            options["options"] = f'{base.get("options", "")} -af "{chain}"'.strip()
+        return options

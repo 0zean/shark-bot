@@ -10,6 +10,7 @@ A well‑architected Discord music bot built with [discord.py](https://discordpy
 - **Direct Audio Uploads:** Play music directly from file uploads and Discord CDN links (configurable formats up to 10MB).
 - **Slash-Command Interface:** Uses Discord's integrated Slash Commands for intuitive interactions and a cleaner server experience.
 - **Rich Embeds:** Dynamic "Now Playing" and queued track updates, featuring video thumbnails and personalized accent colors based on the invoking user's color.
+- **Player Controls:** Buttons under each "Now Playing" message to pause, skip, and switch audio effects (bass boost, speed, pitch, reverb) on the track that is playing. Effects apply to YouTube tracks and stay on for the following tracks until reset.
 - **Smart Resource Management:**
   - Automatically disconnects from voice channels after a configurable period with nothing playing.
   - Automatically leaves when left alone in a voice channel to conserve resources.
@@ -20,6 +21,8 @@ A well‑architected Discord music bot built with [discord.py](https://discordpy
 - `/leave`: Disconnects the bot from the current voice channel and clears the active queue.
 - `/clean [limit]`: Purges bot-authored messages from the current channel (default limit: 100, maximum 500). Requires Manage Messages.
 - `/name`: Changes your nickname in the server to a randomly generated one for fun.
+
+The buttons under "Now Playing" can be used by anyone in the bot's voice channel. Bass steps through its levels and back to off, speed and pitch each have a lower and a raise button either side of the current value (press the value to return it to normal), and **Reset** clears every effect.
 
 ## 📦 Installation
 1. Clone the repository:
