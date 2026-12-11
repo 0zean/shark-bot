@@ -10,7 +10,9 @@ A well‑architected Discord music bot built with [discord.py](https://discordpy
 - **Direct Audio Uploads:** Play music directly from file uploads and Discord CDN links (configurable formats up to 10MB).
 - **Slash-Command Interface:** Uses Discord's integrated Slash Commands for intuitive interactions and a cleaner server experience.
 - **Rich Embeds:** Dynamic "Now Playing" and queued track updates, featuring video thumbnails and personalized accent colors based on the invoking user's color.
-- **Player Controls:** Buttons under each "Now Playing" message to pause, skip, and switch audio effects (bass boost, speed, pitch, reverb) on the track that is playing. Effects apply to YouTube tracks and stay on for the following tracks until reset.
+- **Player Controls:** Each "Now Playing" card has pause, skip and an **Effects** button. Effects opens a panel only you can see, to switch bass boost, reverb, speed and pitch on the track that is playing; the card shows everyone which effects are on. Effects apply to YouTube tracks and stay on for the following tracks until reset.
+- **Live Progress:** The card shows a progress bar for YouTube tracks and uploads of known length, updated every 10 seconds.
+- **Custom Icons:** Button icons and the progress bar are drawn by `scripts/build_icons.py` into `utils/icons/` and uploaded as application emoji when the bot starts; a redrawn icon replaces its old version on the next restart. If Discord refuses them, standard emoji are used.
 - **Smart Resource Management:**
   - Automatically disconnects from voice channels after a configurable period with nothing playing.
   - Automatically leaves when left alone in a voice channel to conserve resources.
@@ -22,7 +24,7 @@ A well‑architected Discord music bot built with [discord.py](https://discordpy
 - `/clean [limit]`: Purges bot-authored messages from the current channel (default limit: 100, maximum 500). Requires Manage Messages.
 - `/name`: Changes your nickname in the server to a randomly generated one for fun.
 
-The buttons under "Now Playing" can be used by anyone in the bot's voice channel. Bass steps through its levels and back to off, speed and pitch each have a lower and a raise button either side of the current value (press the value to return it to normal), and **Reset** clears every effect.
+The card's buttons can be used by anyone in the bot's voice channel. In the effects panel, bass steps through its levels and back to off, speed and pitch each have a down and an up button either side of the current value (press the value to return it to normal), and **Reset all** clears every effect.
 
 ## 📦 Installation
 1. Clone the repository:

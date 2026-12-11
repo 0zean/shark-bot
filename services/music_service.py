@@ -230,6 +230,14 @@ class MusicService:
         """
         return track.source is TrackSource.DOWNLOAD
 
+    def supports_progress(self, track: Track) -> bool:
+        """Whether a track's progress can be shown: its length must be known, and it must not be a remote stream.
+
+        Args:
+            track (Track): The track in question.
+        """
+        return track.duration is not None and track.source is not TrackSource.STREAM
+
     def effects_for(self, guild_id: int, track: Track) -> Effects:
         """Return the effects ``track`` should be played with in a guild.
 

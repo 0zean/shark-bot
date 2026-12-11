@@ -7,6 +7,7 @@ from discord import app_commands
 from discord.ext import commands
 from dotenv import load_dotenv
 
+from cogs.icons import sync_icons
 from cogs.music_cog import MusicBot
 from cogs.name_cog import NameChanger
 from extractors.youtube_extractor import reset_download_dir
@@ -67,7 +68,8 @@ class BotClient(commands.Bot):
         """Called by discord.py before the bot connects. Registers cogs."""
         reset_download_dir()
 
-        await self.add_cog(MusicBot(self, music_service=MusicService(self.config)))
+        icons = await sync_icons(self)
+        await self.add_cog(MusicBot(self, music_service=MusicService(self.config), icons=icons))
         await self.add_cog(NameChanger(self, name_service=NameService()))
         self.tree.error(self.on_app_command_error)
         # Syncing on every start is simple and well inside Discord's limits for a bot

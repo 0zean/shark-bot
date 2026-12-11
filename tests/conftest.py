@@ -54,7 +54,8 @@ class FakeTextChannel:
     async def send(
         self, content: str | None = None, *, embed: discord.Embed | None = None, view: object = None
     ) -> "FakeMessage":
-        self.sent.append(f"{embed.title}: {embed.description}" if embed else str(content))
+        shown = embed or (view if content is None else None)  # a Now Playing card carries its own text
+        self.sent.append(f"{shown.title}: {shown.description}" if shown else str(content))
         self.messages.append(FakeMessage(self, view))
         return self.messages[-1]
 
@@ -74,6 +75,7 @@ class FakeMessage:
 
     async def edit(self, *, view: object = None) -> None:
         self.view = view
+        self.edits = getattr(self, "edits", 0) + 1
 
 
 class FakeVoiceClient(discord.VoiceClient):
@@ -199,7 +201,8 @@ class FakeFollowup:
         ephemeral: bool = False,
         wait: bool = True,
     ):
-        self.sent.append((str(embed.title) if embed else str(content), ephemeral))
+        shown = embed or (view if content is None else None)
+        self.sent.append((str(shown.title) if shown else str(content), ephemeral))
         message = FakeMessage(self.channel, view)
         if isinstance(self.channel, FakeTextChannel):
             self.channel.messages.append(message)
@@ -216,12 +219,18 @@ class FakeResponse:
         self.sent: list[str] = []
         self.ephemeral: list[bool] = []
         self.edited_views: list[object] = []
+        self.sent_views: list[object] = []
+        self.deferred = False
 
     async def defer(self, *, ephemeral: bool = False) -> None:
         self.deferred_ephemeral = ephemeral
+        self.deferred = True
 
-    async def send_message(self, content: str, *, ephemeral: bool = False) -> None:
-        self.sent.append(content)
+    async def send_message(self, content: str | None = None, *, view: object = None, ephemeral: bool = False) -> None:
+        if view is not None:
+            self.sent_views.append(view)
+        else:
+            self.sent.append(str(content))
         self.ephemeral.append(ephemeral)
 
     async def edit_message(self, *, view: object = None) -> None:
@@ -240,4 +249,5 @@ def make_interaction(guild: FakeGuild | None, user: object, channel: object = No
         followup=FakeFollowup(channel),
         response=FakeResponse(),
         command=SimpleNamespace(name="test"),
+        data=None,
     )

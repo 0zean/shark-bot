@@ -12,7 +12,8 @@ from discord.channel import CategoryChannel, ForumChannel
 from discord.ext import commands, tasks
 
 from cogs.audio_source import PositionedAudio
-from cogs.player_view import ControlError, PanelState, PlayerControls
+from cogs.icons import Icons
+from cogs.player_view import ControlError, NowPlayingCard, PanelState
 from schemas.effects import Effects
 from schemas.track import Track
 from services.music_service import MusicService
@@ -28,6 +29,8 @@ _EFFECT_COOLDOWN = 1.0
 _RESTART_MARGIN = 2.0
 # How long a replaced source is kept alive, so the player thread is never mid-read on a dead one.
 _REPLACED_SOURCE_GRACE = 0.5
+# Seconds between redraws of a "Now Playing" card's progress bar: one message edit per playing guild.
+_PROGRESS_INTERVAL = 10
 
 # Sends one message for the player and returns it, or ``None`` if it could not be sent.
 Sender = Callable[..., Awaitable[discord.Message | None]]
@@ -55,17 +58,25 @@ class MusicBot(commands.Cog):
     All business logic is delegated to :class:`services.music_service.MusicService`.
     """
 
-    def __init__(self, client: commands.Bot, music_service: MusicService) -> None:
+    def __init__(self, client: commands.Bot, music_service: MusicService, icons: Icons | None = None) -> None:
         self.client: commands.Bot = client
         self.music_service: MusicService = music_service
+        self.icons: Icons = icons or Icons()
         self.last_channel: dict[int | None, discord.interactions.InteractionChannel | None] = {}
-        # The one live control panel per guild: the buttons under the latest "Now Playing".
-        self._panels: dict[int, PlayerControls] = {}
+        # The one live "Now Playing" card per guild; older ones have had their buttons removed.
+        self._panels: dict[int, NowPlayingCard] = {}
         self.check_inactivity.start()
+        self.update_progress.start()
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _requester_colour(guild: discord.Guild, track: Track) -> discord.Colour:
+        """Return the colour of the member who queued ``track``, or a default if they are unknown."""
+        requester = guild.get_member(track.requester_id) if track.requester_id else None
+        return requester.color if requester else discord.Color.blurple()
 
     def _create_embed(self, guild: discord.Guild, track: Track, status: str) -> discord.Embed:
         """Build an embed for a track status message.
@@ -78,11 +89,10 @@ class MusicBot(commands.Cog):
         Returns:
             discord.Embed: A formatted :class:`discord.Embed`.
         """
-        requester = guild.get_member(track.requester_id) if track.requester_id else None
         embed = discord.Embed(
             title=status,
             description=f"**{track.title}** - `{convert_time(track.duration)}`",
-            color=requester.color if requester else discord.Color.blurple(),
+            color=self._requester_colour(guild, track),
         )
         if track.thumbnail_url:
             embed.set_thumbnail(url=track.thumbnail_url)
@@ -130,23 +140,14 @@ class MusicBot(commands.Cog):
         return send
 
     async def _retire_panel(self, guild_id: int) -> None:
-        """Remove the buttons from the guild's control panel, if it has one.
+        """Remove the buttons from the guild's "Now Playing" card, if it has one.
 
         Args:
             guild_id (int): The Discord guild ID.
         """
         panel = self._panels.pop(guild_id, None)
-        if panel is None:
-            return
-        panel.stop()
-        if panel.message is None:
-            return
-        try:
-            # Through the channel, not the message object: a message sent as a command
-            # reply can only edit itself for 15 minutes, and a track may be longer.
-            await panel.message.channel.get_partial_message(panel.message.id).edit(view=None)  # type: ignore[union-attr]
-        except discord.HTTPException:
-            logger.debug("Could not remove the old control panel", extra={"guild_id": guild_id})
+        if panel is not None:
+            await panel.retire()
 
     async def _ensure_voice(
         self, guild: discord.Guild, channel: discord.VoiceChannel | discord.StageChannel
@@ -193,6 +194,7 @@ class MusicBot(commands.Cog):
     async def cog_unload(self) -> None:
         """Cancel background tasks on cog unload."""
         self.check_inactivity.cancel()
+        self.update_progress.cancel()
 
     # ------------------------------------------------------------------
     # Background task – inactivity check
@@ -223,6 +225,28 @@ class MusicBot(commands.Cog):
     @check_inactivity.before_loop
     async def before_check_inactivity(self) -> None:
         """Wait until the bot is ready before the inactivity loop starts."""
+        await self.client.wait_until_ready()
+
+    @tasks.loop(seconds=_PROGRESS_INTERVAL)
+    async def update_progress(self) -> None:
+        """Move the progress bar on every "Now Playing" card whose track is playing.
+
+        Paused tracks are skipped: their bar is already where it should be.
+        """
+        for guild_id, panel in list(self._panels.items()):
+            guild = self.client.get_guild(guild_id)
+            voice_client = guild.voice_client if guild else None
+            if (
+                guild is not None
+                and panel.shows_progress
+                and isinstance(voice_client, discord.VoiceClient)
+                and voice_client.is_playing()
+            ):
+                await self.refresh_card(guild)
+
+    @update_progress.before_loop
+    async def before_update_progress(self) -> None:
+        """Wait until the bot is ready before the progress loop starts."""
         await self.client.wait_until_ready()
 
     # ------------------------------------------------------------------
@@ -346,8 +370,14 @@ class MusicBot(commands.Cog):
                 continue
 
             await self._retire_panel(guild.id)
-            panel = PlayerControls(self, self._panel_state_for(guild.id, track, paused=False))
-            panel.message = await send(embed=self._create_embed(guild, track, status="Now Playing 🎶"), view=panel)
+            panel = NowPlayingCard(
+                self,
+                track,
+                self._panel_state_for(guild.id, track, paused=False, position=0.0),
+                colour=self._requester_colour(guild, track),
+                icons=self.icons,
+            )
+            panel.message = await send(view=panel)
             if panel.message is None:
                 panel.stop()
             else:
@@ -411,10 +441,11 @@ class MusicBot(commands.Cog):
                 return voice_client, source
         raise ControlError("Nothing is playing!")
 
-    def _panel_state_for(self, guild_id: int, track: Track, *, paused: bool) -> PanelState:
+    def _panel_state_for(self, guild_id: int, track: Track, *, paused: bool, position: float) -> PanelState:
         session = self.music_service.get_session(guild_id)
         return PanelState(
             paused=paused,
+            position=position if self.music_service.supports_progress(track) else None,
             effects=session.effects if session else Effects(),
             effects_available=self.music_service.supports_effects(track),
         )
@@ -426,7 +457,18 @@ class MusicBot(commands.Cog):
             ControlError: Nothing is playing or paused.
         """
         voice_client, source = self._current(guild)
-        return self._panel_state_for(guild.id, source.track, paused=voice_client.is_paused())
+        return self._panel_state_for(guild.id, source.track, paused=voice_client.is_paused(), position=source.position)
+
+    async def refresh_card(self, guild: discord.Guild) -> None:
+        """Redraw the guild's "Now Playing" card after playback changed from somewhere else."""
+        panel = self._panels.get(guild.id)
+        if panel is None:
+            return
+        try:
+            state = self.panel_state(guild)
+        except ControlError:
+            return  # the track ended meanwhile; the card is about to be retired
+        await panel.refresh(state)
 
     def toggle_pause(self, guild: discord.Guild) -> None:
         """Pause the track in progress, or resume it if it is paused.
